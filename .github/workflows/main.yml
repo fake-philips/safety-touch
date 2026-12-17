@@ -1,0 +1,155 @@
+name: build-touch-scroll
+on: workflow_dispatch
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.8
+
+      - name: Crear proyecto
+        run: |
+          mkdir -p proj/src/main/java/com/safetytouch/mixin proj/src/main/resources
+          cd proj
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+            repositories {
+              maven { url = 'https://maven.fabricmc.net/' }
+              gradlePluginPortal()
+            }
+          }
+          rootProject.name = 'safety-touch-scroll'
+          EOF
+
+          cat > build.gradle <<'EOF'
+          plugins { id 'fabric-loom' version '1.7.4' }
+          version = '1.0.0'
+          group = 'com.safetytouch'
+          base { archivesName = 'safety-touch-scroll' }
+          dependencies {
+            minecraft 'com.mojang:minecraft:1.20.1'
+            mappings 'net.fabricmc:yarn:1.20.1+build.10:v2'
+            modImplementation 'net.fabricmc:fabric-loader:0.15.11'
+          }
+          java {
+            sourceCompatibility = JavaVersion.VERSION_17
+            targetCompatibility = JavaVersion.VERSION_17
+          }
+          tasks.withType(JavaCompile).configureEach { options.release = 17 }
+          EOF
+
+          cat > src/main/resources/fabric.mod.json <<'EOF'
+          {
+            "schemaVersion": 1,
+            "id": "safetytouch",
+            "version": "1.0.0",
+            "name": "Safety Touch Scroll",
+            "description": "Scroll tactil (arrastrar) para los menus de Safety en Pojav",
+            "environment": "client",
+            "mixins": ["safetytouch.mixins.json"],
+            "depends": {
+              "fabricloader": ">=0.14.21",
+              "minecraft": "~1.20.1",
+              "java": ">=17",
+              "palini": "*"
+            }
+          }
+          EOF
+
+          cat > src/main/resources/safetytouch.mixins.json <<'EOF'
+          {
+            "required": true,
+            "minVersion": "0.8",
+            "package": "com.safetytouch.mixin",
+            "compatibilityLevel": "JAVA_17",
+            "client": ["ClickGuiTouchMixin", "MacrosTouchMixin", "TextureTouchMixin"],
+            "injectors": { "defaultRequire": 1 }
+          }
+          EOF
+
+          cat > src/main/java/com/safetytouch/TouchScroll.java <<'EOF'
+          package com.safetytouch;
+
+          import net.minecraft.client.gui.screen.Screen;
+
+          public final class TouchScroll {
+              public static final double PIXELS_PER_NOTCH = 20.0;
+
+              private TouchScroll() {}
+
+              public static boolean scroll(Object screen, double x, double y, double dy) {
+                  if (dy == 0) return false;
+                  return ((Screen) screen).mouseScrolled(x, y, dy / PIXELS_PER_NOTCH);
+              }
+          }
+          EOF
+
+          cat > src/main/java/com/safetytouch/mixin/ClickGuiTouchMixin.java <<'EOF'
+          package com.safetytouch.mixin;
+
+          import com.safetytouch.TouchScroll;
+          import java.util.function.DoubleConsumer;
+          import org.spongepowered.asm.mixin.Mixin;
+          import org.spongepowered.asm.mixin.Shadow;
+          import org.spongepowered.asm.mixin.injection.At;
+          import org.spongepowered.asm.mixin.injection.Inject;
+          import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+
+          @Mixin(targets = "com.palini.client.gui.ClickGuiScreen", remap = false)
+          public abstract class ClickGuiTouchMixin {
+              @Shadow(remap = false) DoubleConsumer drag;
+              @Shadow(remap = false) boolean previewDragging;
+
+              @Inject(method = "method_25403", at = @At("HEAD"), cancellable = true, remap = false)
+              private void safetytouch$scroll(double mx, double my, int button, double dx, double dy,
+                                              CallbackInfoReturnable<Boolean> cir) {
+                  if (button != 0 || this.drag != null || this.previewDragging) return;
+                  if (TouchScroll.scroll(this, mx, my, dy)) cir.setReturnValue(true);
+              }
+          }
+          EOF
+
+          cat > src/main/java/com/safetytouch/mixin/MacrosTouchMixin.java <<'EOF'
+          package com.safetytouch.mixin;
+
+          import com.safetytouch.TouchScroll;
+          import org.spongepowered.asm.mixin.Mixin;
+
+          @Mixin(targets = "com.palini.client.macros.CommandMacrosScreen", remap = false)
+          public abstract class MacrosTouchMixin {
+              public boolean method_25403(double mx, double my, int button, double dx, double dy) {
+                  return button == 0 && TouchScroll.scroll(this, mx, my, dy);
+              }
+          }
+          EOF
+
+          cat > src/main/java/com/safetytouch/mixin/TextureTouchMixin.java <<'EOF'
+          package com.safetytouch.mixin;
+
+          import com.safetytouch.TouchScroll;
+          import org.spongepowered.asm.mixin.Mixin;
+
+          @Mixin(targets = "com.palini.client.texturemaker.TextureMakerScreen", remap = false)
+          public abstract class TextureTouchMixin {
+              public boolean method_25403(double mx, double my, int button, double dx, double dy) {
+                  return button == 0 && TouchScroll.scroll(this, mx, my, dy);
+              }
+          }
+          EOF
+
+      - name: Compilar
+        working-directory: proj
+        run: gradle build --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: safety-touch-scroll
+          path: proj/build/libs/safety-touch-scroll-1.0.0.jar
