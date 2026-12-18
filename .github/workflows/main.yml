@@ -31,7 +31,7 @@ jobs:
 
           cat > build.gradle <<'EOF'
           plugins { id 'fabric-loom' version '1.7.4' }
-          version = '1.0.0'
+          version = '1.1.0'
           group = 'com.safetytouch'
           base { archivesName = 'safety-touch-scroll' }
           dependencies {
@@ -50,7 +50,7 @@ jobs:
           {
             "schemaVersion": 1,
             "id": "safetytouch",
-            "version": "1.0.0",
+            "version": "1.1.0",
             "name": "Safety Touch Scroll",
             "description": "Scroll tactil (arrastrar) para los menus de Safety en Pojav",
             "environment": "client",
@@ -70,7 +70,7 @@ jobs:
             "minVersion": "0.8",
             "package": "com.safetytouch.mixin",
             "compatibilityLevel": "JAVA_17",
-            "client": ["ClickGuiTouchMixin", "MacrosTouchMixin", "TextureTouchMixin"],
+            "client": ["ClickGuiTouchMixin", "MacrosTouchMixin", "TextureTouchMixin", "StoreTouchMixin"],
             "injectors": { "defaultRequire": 1 }
           }
           EOF
@@ -78,6 +78,7 @@ jobs:
           cat > src/main/java/com/safetytouch/TouchScroll.java <<'EOF'
           package com.safetytouch;
 
+          import java.lang.reflect.Field;
           import net.minecraft.client.gui.screen.Screen;
 
           public final class TouchScroll {
@@ -88,6 +89,20 @@ jobs:
               public static boolean scroll(Object screen, double x, double y, double dy) {
                   if (dy == 0) return false;
                   return ((Screen) screen).mouseScrolled(x, y, dy / PIXELS_PER_NOTCH);
+              }
+
+              // true si alguno de esos campos esta en uso (boolean true u objeto no nulo)
+              public static boolean busy(Object screen, String... names) {
+                  for (String n : names) {
+                      try {
+                          Field f = screen.getClass().getDeclaredField(n);
+                          f.setAccessible(true);
+                          Object v = f.get(screen);
+                          if (v instanceof Boolean b ? b : v != null) return true;
+                      } catch (ReflectiveOperationException ignored) {
+                      }
+                  }
+                  return false;
               }
           }
           EOF
@@ -114,6 +129,28 @@ jobs:
               private void safetytouch$scroll(double mx, double my, int button, double dx, double dy,
                                               CallbackInfoReturnable<Boolean> cir) {
                   if (button != 0 || this.drag != null || this.previewDragging) return;
+                  if (TouchScroll.scroll(this, mx, my, dy)) cir.setReturnValue(true);
+              }
+          }
+          EOF
+
+          cat > src/main/java/com/safetytouch/mixin/StoreTouchMixin.java <<'EOF'
+          package com.safetytouch.mixin;
+
+          import com.safetytouch.TouchScroll;
+          import org.spongepowered.asm.mixin.Mixin;
+          import org.spongepowered.asm.mixin.Pseudo;
+          import org.spongepowered.asm.mixin.injection.At;
+          import org.spongepowered.asm.mixin.injection.Inject;
+          import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+
+          @Pseudo
+          @Mixin(targets = "com.palini.client.gui.SafetyStoreScreen", remap = false)
+          public abstract class StoreTouchMixin {
+              @Inject(method = "method_25403", at = @At("HEAD"), cancellable = true, remap = false)
+              private void safetytouch$scroll(double mx, double my, int button, double dx, double dy,
+                                              CallbackInfoReturnable<Boolean> cir) {
+                  if (button != 0 || TouchScroll.busy(this, "dragging", "draggingSlider")) return;
                   if (TouchScroll.scroll(this, mx, my, dy)) cir.setReturnValue(true);
               }
           }
@@ -158,4 +195,4 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: safety-touch-scroll
-          path: proj/build/libs/safety-touch-scroll-1.0.0.jar
+          path: proj/build/libs/safety-touch-scroll-1.1.0.jar
